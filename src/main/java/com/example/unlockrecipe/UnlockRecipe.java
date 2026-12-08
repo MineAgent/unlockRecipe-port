@@ -6,13 +6,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,13 +24,12 @@ import org.slf4j.LoggerFactory;
  * asked. Re-running it is harmless - vanilla simply reports that no new recipes were given when the
  * player already knows all of them.
  *
- * <p>The {@code main} entrypoint is used on purpose. Fabric Loader only invokes the {@code server}
- * entrypoint ({@link net.fabricmc.api.DedicatedServerModInitializer}) when the game itself is a
- * dedicated server; the integrated server of singleplayer / LAN runs inside a client, where only
- * {@code main} and {@code client} are invoked. Registering from {@code main} therefore covers a
- * dedicated server and the integrated server with one code path.
+ * <p>No {@code dist} is set on purpose. A mod without a {@code dist} restriction is loaded on both
+ * the dedicated server and the physical client, so the integrated server of singleplayer / LAN runs
+ * through the same code path. The mod itself has no client behaviour.
  */
-public final class UnlockRecipe implements ModInitializer {
+@Mod(UnlockRecipe.MOD_ID)
+public final class UnlockRecipe {
 	public static final String MOD_ID = "unlockrecipe";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -42,17 +42,23 @@ public final class UnlockRecipe implements ModInitializer {
 	 */
 	private static final Set<UUID> PENDING = new LinkedHashSet<>();
 
-	@Override
-	public void onInitialize() {
-		// Fabric fires this event at the head of PlayerList#placeNewPlayer, i.e. before the joining
-		// player has been put into the player list. A name selector such as "Steve" cannot be resolved
-		// at that point and the command would fail with "player not found" (and MinecraftServer#execute
-		// does not help: called from the server thread it runs the task inline). So only remember the
-		// player here ...
-		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> PENDING.add(handler.player.getUUID()));
+	public UnlockRecipe() {
+		// NeoForge fires PlayerLoggedInEvent at the end of PlayerList#placeNewPlayer, after the
+		// joining player has been added to the player list - unlike Fabric's
+		// ServerPlayConnectionEvents.JOIN, which fires at the head of placeNewPlayer. A name selector
+		// such as "Steve" would therefore resolve here. The command is still deferred to the end of
+		// the tick: login is not fully finished while placeNewPlayer runs, and recording the UUID
+		// here keeps the Fabric 1.0.1 behaviour (remember on join, execute once the tick is over).
+		NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
+			if (event.getEntity() instanceof ServerPlayer player) {
+				PENDING.add(player.getUUID());
+			}
+		});
 
-		// ... and run the command at the end of the tick, once the join is complete.
-		ServerTickEvents.END_SERVER_TICK.register(UnlockRecipe::runPending);
+		// ServerTickEvent.Post is the NeoForge replacement for Fabric's
+		// ServerTickEvents.END_SERVER_TICK: it fires after the server has ticked the world/players,
+		// so the join started in placeNewPlayer is complete.
+		NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> runPending(event.getServer()));
 
 		LOGGER.info("unlockrecipe ready: every joining player gets /recipe give <player> {}", ALL_RECIPES);
 	}
@@ -83,8 +89,9 @@ public final class UnlockRecipe implements ModInitializer {
 		String command = "recipe give " + name + " " + ALL_RECIPES;
 
 		try {
-			// The console source has permission level 4 and works with cheats disabled; the command
-			// reports its own result (success or "no new recipes") to the server log.
+			// MinecraftServer#createCommandSourceStack is the console source: permission level 4 and
+			// a name of "Server", so it works with cheats disabled and for players that are not OP.
+			// The command reports its own result (success or "no new recipes") to the server log.
 			server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
 		} catch (Throwable t) {
 			LOGGER.error("{} joined, but /{} could not be executed", name, command, t);

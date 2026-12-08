@@ -1,0 +1,26 @@
+modLoader = "javafml"
+loaderVersion = "${neoforge_loader_version_range}"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${version}"
+displayName = "Unlock Recipe"
+authors = "MineAgent"
+description = '''Server side: every time a player joins the world, run /recipe give <player> * for them, so the whole recipe book is unlocked. Nothing is remembered about previous visits - the command runs on every join.'''
+displayURL = "https://github.com/MineAgent/unlockRecipe"
+issueTrackerURL = "https://github.com/MineAgent/unlockRecipe/issues"
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${neoforge_version},)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${mod_id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "BOTH"

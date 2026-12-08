@@ -1,5 +1,6 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'java'
+	id 'net.neoforged.moddev' version "${moddev_version}"
 }
 
 version = project.version
@@ -9,42 +10,46 @@ base {
 	archivesName = project.archives_base_name
 }
 
-repositories {
-	mavenCentral()
+java {
+	// NeoForge 21.1 (Minecraft 1.21.1) runs on Java 21.
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+	withSourcesJar()
 }
 
-dependencies {
-	// Minecraft 26.1+ ships unobfuscated (official names), so Loom needs no `mappings` dependency.
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+neoForge {
+	version = project.neoforge_version
 
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	runs {
+		server {
+			server()
+		}
+	}
 
-	// ServerPlayConnectionEvents.JOIN (fabric-networking-api-v1) and ServerTickEvents
-	// (fabric-lifecycle-events-v1) both ship inside Fabric API.
-	// compileOnly: Fabric Loader loads the real Fabric API from mods/ at runtime, so it must never be
-	// bundled into our jar (and Minecraft 26.2 is unobfuscated, so nothing needs remapping).
-	compileOnly "net.fabricmc.fabric-api:fabric-networking-api-v1:${project.fabric_networking_version}"
-	compileOnly "net.fabricmc.fabric-api:fabric-lifecycle-events-v1:${project.fabric_lifecycle_version}"
-}
-
-processResources {
-	def modVersion = project.version
-	inputs.property "version", modVersion
-	filteringCharset = "UTF-8"
-
-	filesMatching("fabric.mod.json") {
-		expand "version": modVersion
+	mods {
+		"${project.mod_id}" {
+			sourceSet sourceSets.main
+		}
 	}
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
-	it.options.encoding = "UTF-8"
+	options.release = 21
+	options.encoding = 'UTF-8'
 }
 
-java {
-	withSourcesJar()
-
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+processResources {
+	def props = [
+			mod_id                       : project.mod_id,
+			version                      : project.version,
+			minecraft_version            : project.minecraft_version,
+			minecraft_version_range      : project.minecraft_version_range,
+			neoforge_version             : project.neoforge_version,
+			neoforge_loader_version_range: project.neoforge_loader_version_range,
+	]
+	inputs.properties props
+	filesMatching('META-INF/neoforge.mods.toml') {
+		expand props
+	}
 }

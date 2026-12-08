@@ -3,7 +3,7 @@
 [![License: LGPL-3.0-only](https://img.shields.io/badge/license-LGPL--3.0--only-blue.svg)](LICENSE)
 [![Docs: CC BY-NC-SA 4.0](https://img.shields.io/badge/docs-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE.CC-BY-NC-SA-4.0)
 
-**Minecraft 26.2 / 26.3**（Fabric）**服务端**模组：**只要有玩家加入世界，就替这个玩家执行一次
+**Minecraft 1.21.1 / NeoForge** 的**服务端**模组：**只要有玩家加入世界，就替这个玩家执行一次
 `/recipe give <玩家> *`**，把服务端知道的全部配方解锁给他。
 
 不记录任何人是否来过：**每次加入都会执行**，同一玩家的第二次、第三次也一样。
@@ -38,61 +38,71 @@
 | 已在配方书里 | 原版命令自己回一句「没有新的配方」，无害；模组仍然执行并记日志 |
 | 日志 | 每次执行写一行，格式见上（`旧数量 -> 新数量 of 服务端配方总数`） |
 
-### 为什么是「加入世界」而不是「刚连进来」
+### 为什么在加入事件里只记 UUID、等 tick 结束再执行
 
-Fabric 的 `ServerPlayConnectionEvents.JOIN` 在 `PlayerList#placeNewPlayer` **开头**触发，
-那时玩家**还没被放进玩家列表**，`/recipe give Steve *` 的名字选择器会直接失败（`未找到玩家`）。
-`MinecraftServer#execute` 也救不了：在服务端线程上调用它是**立即执行**的，任务仍然跑在
-`placeNewPlayer` 里面。
+NeoForge 21.1.268 的 `PlayerEvent.PlayerLoggedInEvent` 在 `PlayerList#placeNewPlayer` **末尾**触发：
+此时玩家已经执行过 `players.add(...)` / `playersByUUID.put(...)`，初始配方书也已经发给客户端，
+所以按名字查找玩家（`/recipe give Steve *`）已经能成功。
 
-所以模组只在 JOIN 里记下玩家的 UUID，等这一 tick 结束时（`ServerTickEvents.END_SERVER_TICK`）
-再查一次玩家列表并执行命令。玩家中途掉线则跳过。
+模组仍然把执行推迟到 `ServerTickEvent.Post`：触发时 `placeNewPlayer` 还没有返回，登录流程不算完全结束；
+先在事件里记下 UUID，等这一 tick 结束、服务器把加入流程走完之后再查一次玩家列表并执行命令，
+既沿用 Fabric 1.0.1 的实现方式，也避免在登录调用栈中间执行命令。玩家中途掉线则跳过。
 
-### 为什么 `environment` 是 `*`、入口点是 `main`
+### 事件与命令 API 的对应关系
 
-* Fabric Loader 在客户端 JVM 里会**过滤掉 `environment: "server"` 的模组**，而单人/局域网世界跑在
-  客户端里的**集成服务端**上。写成 `server` 的话，模组在单人世界里根本不会加载。
-* 同理，`server` 入口点（`DedicatedServerModInitializer`）只在**独立服务端**被调用；集成服务端只有
-  `main`/`client` 入口点。用 `main` 注册事件，独立服务端和集成服务端共用同一条代码路径。
+| Fabric 1.0.1 | 本 NeoForge 版本 |
+| --- | --- |
+| `ServerPlayConnectionEvents.JOIN` | `PlayerEvent.PlayerLoggedInEvent`（`NeoForge.EVENT_BUS`） |
+| `ServerTickEvents.END_SERVER_TICK` | `ServerTickEvent.Post`（`NeoForge.EVENT_BUS`） |
+| `ModInitializer#onInitialize` | `@Mod("unlockrecipe")` 构造器 |
+| `server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), ...)` | 同名 API，1.21.1 仍然可用 |
 
-模组本身**没有任何客户端行为**，纯服务端逻辑；`*` 只是为了让它同时适用于单人/局域网。
+`server.createCommandSourceStack()` 是控制台命令源：权限等级 4、名字 `Server`，不依赖玩家是否是 OP，
+也不依赖存档是否开启作弊。
+
+### 为什么入口不限制 `dist`
+
+模组本身**没有任何客户端行为**，纯服务端逻辑；`@Mod` 不写 `dist` 让它同时加载在独立服务端和
+客户端进程里。单人/局域网世界跑在客户端进程内的**集成服务端**上，这样同一条代码路径就能覆盖
+独立服务端和集成服务端。连别人的服务器时，它只会在自己的集成服务端上工作，不会影响别人的服务器。
 
 ---
 
 ## 安装
 
-1. Minecraft **26.2 / 26.3** + Fabric Loader **0.19.5+**（26.3 实例用 0.20.1）；
-2. 装 **Fabric API**（26.2 用 `0.160.0+26.2`，26.3 用 `0.166.2+26.3`；模组用到其中的
-   `fabric-networking-api-v1`（`ServerPlayConnectionEvents`）和
-   `fabric-lifecycle-events-v1`（`ServerTickEvents`），两者都随 Fabric API 一起安装）；
-3. 把 `unlockrecipe-1.0.1.jar` 放进**服务端**（或单人客户端）的 `mods/` 目录。
+1. Minecraft **1.21.1** + **NeoForge 21.1.268**（需要 Java 21）；
+2. 把 `unlockrecipe-1.0.0.jar` 放进**服务端**的 `mods/` 目录；
+   单人/局域网则放进客户端实例的 `mods/`（集成服务端在客户端进程里）。
 
-独立服务端、单人存档、局域网世界都支持；客户端连别人的服务器时它什么也不做。
+独立服务端、单人存档、局域网世界都支持。模组不注册自定义网络通道，纯服务端逻辑，
+所以独立服务端只需要装在服务端；客户端连别人的服务器时也不会受它影响。
 
 ## 构建
 
 ```bash
-./gradlew build           # 产物：build/libs/unlockrecipe-1.0.1.jar
+./gradlew build           # 产物：build/libs/unlockrecipe-1.0.0.jar
 ```
 
-Minecraft 26.1+ 官方版就是未混淆的，所以 `build.gradle` 里没有 `mappings` 依赖；
-Fabric API 用 `compileOnly`（运行时由 Fabric Loader 从 `mods/` 加载真身，绝不打包进本模组）。
+- Minecraft **1.21.1** / NeoForge **21.1.268** / Java **21**
+- Gradle wrapper **9.2.0** / ModDevGradle **2.0.141**
+- 开发环境由 ModDevGradle 提供（官方名，不需要 mappings 配置）；首次构建会下载 NeoForge 与
+  Minecraft 依赖，之后走缓存。
+- `./gradlew runServer` 只在需要本地调试时使用；正常安装只需要 `build` 出来的 jar。
 
-## 已验证
+## 移植状态
 
-在真实客户端（Minecraft 26.2 + Fabric Loader 0.19.5 + Fabric API 0.160.0+26.2，Linux）里实测，
-用一个**没开作弊**的存档副本（进入世界前配方书里只有 4 个配方）：
+- 代码已按 1.21.1 / NeoForge 21.1.268 API 改写，并用 JDK 21 `javac --release 21` 做过静态编译检查
+  （`-proc:none`，对 1.21.1 Minecraft + NeoForge 类路径），编译通过。
+- 尚未在真实 1.21.1 服务端/客户端里跑运行时测试；加入事件触发时机、命令执行结果和日志格式
+  以主 agent 之后的统一测试为准。
+- 上游 Fabric 1.0.1 的真实客户端验证记录（26.2/26.3）见
+  [MineAgent/unlockRecipe](https://github.com/MineAgent/unlockRecipe) 的 README；那些数据不直接代表
+  1.21.1 的配方数量（不同版本配方总数不同）。
 
-| 检查 | 结果 |
-| --- | --- |
-| 模组加载 | `Loading 56 mods: … - unlockrecipe 1.0.1` |
-| 加入即执行 | `Steve joined -> /recipe give Steve * : 4 -> 1561 of 1585 recipes unlocked for the player` |
-| 服务端配方书 | 存档 `players/data/<uuid>.dat` 里的 `recipeBook.recipes` 由 **4** 变成 **1561**（独立于日志的持久化证据） |
-| 剩余 24 个配方 | 全部是 `crafting_special_*` / `crafting_decorated_pot` 这类**特殊配方**（旗帜复制、烟花、修复物品、地图扩展、书复制、盾牌图案、装饰罐）。原版配方书本来就不收录它们，`/recipe give *` 也给不了——直接在合成格摆材料即可，无需解锁 |
-| 重复加入 | 每次加入都再执行一次，行为一致 |
-| 26.3（Fabric Loader 0.20.1 + Fabric API 0.166.2+26.3） | 同一 jar 正常加载，进单人世界时日志 `DSH joined -> /recipe give DSH * : 125 -> 1739 of 2042 recipes unlocked for the player` |
+## 版本历史
 
-> 结论：**服务端能放进配方书的配方（1561/1561）全部解锁**，剩下的 24 个不是配方书条目。
+- **1.0.0** — 首个 NeoForge 版本，移植自 Fabric 1.0.1（[上游仓库](https://github.com/MineAgent/unlockRecipe)）。
+  目标：Minecraft 1.21.1 / NeoForge 21.1.268 / Java 21。
 
 ## 许可证
 

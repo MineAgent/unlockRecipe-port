@@ -3,8 +3,11 @@
 build/
 out/
 
-# Loom / dev runs
+# NeoForge / ModDevGradle dev runs
 run/
+runs/
+logs/
+crash-reports/
 remappedSrc/
 
 # IDEs
